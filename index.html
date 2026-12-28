@@ -39,7 +39,7 @@
   <div id="editorWrap">
     <label style="margin-top:0">✂️ ছবি এডিট করুন (ক্রপ + রঙ)</label>
     <canvas id="editor" width="680" height="874"></canvas>
-    <p class="note">ছবিটা আঙুল/মাউস দিয়ে টেনে ঠিক জায়গায় বসান, জুম বাড়িয়ে-কমিয়ে ফ্রেম ভরুন। ফ্রেমের ভেতরের অংশটাই প্রিন্ট হবে।</p>
+    <p class="note">সবুজ ফ্রেমের কোণা/পাশের ঘর টেনে ছবির সাইড কাটুন। ফ্রেমের ভেতর টেনে ছবি সরান। ফ্রেমের ভেতরের অংশটাই প্রিন্ট হবে, বাইরের কালো অংশ বাদ যাবে।</p>
     <div class="edRow"><span>🔍 জুম</span><input type="range" id="edZoom" min="100" max="300" value="100"><output id="edZoomOut">100%</output></div>
     <div class="edRow"><span>☀️ উজ্জ্বলতা</span><input type="range" id="edBright" min="50" max="150" value="100"><output id="edBrightOut">100%</output></div>
     <div class="edRow"><span>◐ কনট্রাস্ট</span><input type="range" id="edContrast" min="50" max="150" value="100"><output id="edContrastOut">100%</output></div>
@@ -170,14 +170,14 @@ $("printType").onchange = () => {
   $("copiesLabel").textContent = photo ? "কয় কাগজ (শিট)?" : "কয় কপি?";
   if(photo){ $("color").value = "color"; if($("paperType").value==="plain") $("paperType").value = "photo-glossy"; $("printQuality").value = "high"; }
   else { $("paperType").value = "plain"; $("printQuality").value = "standard"; }
-  drawEditor(); drawPreview();
+  edit.crop=null; drawEditor(); drawPreview();
 };
 
 
 // ---- Light photo editor: crop (drag/zoom, type ratio) + colour sliders ----
 // Edited image is rendered on the phone and sent, so the shop agent prints
 // exactly what the customer framed. Tiles stay centred on A4 (agent + preview).
-const edit = {zoom:1, cx:.5, cy:.42, bright:100, contrast:100, sat:100, sharpen:true, touched:false};
+const edit = {zoom:1, cx:.5, cy:.42, crop:null, bright:100, contrast:100, sat:100, sharpen:true, touched:false};
 function editorAspect(){
   const t=$("printType").value;
   if(t==="passport") return 35/45;
@@ -186,60 +186,132 @@ function editorAspect(){
   if(t==="a4photo") return 190/277;
   return previewImg ? previewImg.naturalWidth/previewImg.naturalHeight : 35/45;
 }
-function cropRect(){
+function defaultCrop(){
   if(!previewImg) return null;
   const sw=previewImg.naturalWidth, sh=previewImg.naturalHeight, a=editorAspect();
-  let cw=sw, ch=sw/a;
-  if(ch>sh){ ch=sh; cw=sh*a; }
-  cw/=edit.zoom; ch/=edit.zoom;
-  const cx=Math.min(Math.max(edit.cx*sw, cw/2), sw-cw/2);
-  const cy=Math.min(Math.max(edit.cy*sh, ch/2), sh-ch/2);
-  return {x:cx-cw/2, y:cy-ch/2, w:cw, h:ch};
+  let w=1, h=(sw/a)/sh;
+  if(h>1){ h=1; w=(sh*a)/sw; }
+  return {x:(1-w)/2, y:Math.max(0,Math.min(1-h,(0.42-h/2))), w, h};
+}
+function ensureCrop(){
+  if(!previewImg) return null;
+  if(!edit.crop) edit.crop=defaultCrop();
+  // keep frame aspect = print aspect (cut sides, size stays correct)
+  const sw=previewImg.naturalWidth, sh=previewImg.naturalHeight, a=editorAspect();
+  let c=edit.crop;
+  c.h=(c.w*sw/a)/sh;
+  if(c.h>1){ c.h=1; c.w=(sh*a)/sw; }
+  c.w=Math.min(1,Math.max(0.08,c.w)); c.h=(c.w*sw/a)/sh;
+  c.x=Math.min(Math.max(0,c.x),1-c.w); c.y=Math.min(Math.max(0,c.y),1-c.h);
+  edit.zoom=Math.min(3,Math.max(1, defaultCrop().w/c.w));
+  return c;
+}
+function cropRect(){
+  if(!previewImg) return null;
+  const c=ensureCrop(), sw=previewImg.naturalWidth, sh=previewImg.naturalHeight;
+  return {x:c.x*sw, y:c.y*sh, w:c.w*sw, h:c.h*sh};
 }
 function editFilter(bw){
   return `brightness(${edit.bright}%) contrast(${edit.contrast}%) saturate(${edit.sat}%)` + (bw?" grayscale(1)":"");
+}
+function editorGeom(){
+  const sw=previewImg.naturalWidth, sh=previewImg.naturalHeight;
+  const scale=Math.min(680/sw, 680/sh);
+  return {W:Math.round(sw*scale), H:Math.round(sh*scale)};
 }
 function drawEditor(){
   const wrap=$("editorWrap");
   if(!previewImg){ wrap.style.display="none"; return; }
   wrap.style.display="block";
-  const cv=$("editor"), a=editorAspect();
-  const W=680, H=Math.round(W/a);
+  const cv=$("editor"), {W,H}=editorGeom(), c=ensureCrop();
   if(cv.width!==W||cv.height!==H){ cv.width=W; cv.height=H; }
-  const ctx=cv.getContext("2d"), r=cropRect();
+  const ctx=cv.getContext("2d");
   ctx.filter=editFilter($("color").value==="bw");
-  ctx.drawImage(previewImg, r.x, r.y, r.w, r.h, 0, 0, W, H);
+  ctx.drawImage(previewImg,0,0,W,H);
   ctx.filter="none";
-  // rule-of-thirds guides + centre mark, Photoshop-style
-  ctx.strokeStyle="rgba(255,255,255,.75)"; ctx.lineWidth=2;
-  [1/3,2/3].forEach(f=>{ ctx.beginPath();ctx.moveTo(W*f,0);ctx.lineTo(W*f,H);ctx.stroke();
-                         ctx.beginPath();ctx.moveTo(0,H*f);ctx.lineTo(W,H*f);ctx.stroke(); });
-  ctx.strokeStyle="#0b7a43"; ctx.lineWidth=6; ctx.strokeRect(3,3,W-6,H-6);
+  const fx=c.x*W, fy=c.y*H, fw=c.w*W, fh=c.h*H;
+  ctx.fillStyle="rgba(0,0,0,.55)";
+  ctx.fillRect(0,0,W,fy); ctx.fillRect(0,fy+fh,W,H-fy-fh);
+  ctx.fillRect(0,fy,fx,fh); ctx.fillRect(fx+fw,fy,W-fx-fw,fh);
+  ctx.strokeStyle="rgba(255,255,255,.8)"; ctx.lineWidth=2;
+  [1/3,2/3].forEach(f=>{ ctx.beginPath();ctx.moveTo(fx+fw*f,fy);ctx.lineTo(fx+fw*f,fy+fh);ctx.stroke();
+                         ctx.beginPath();ctx.moveTo(fx,fy+fh*f);ctx.lineTo(fx+fw,fy+fh*f);ctx.stroke(); });
+  ctx.strokeStyle="#0b7a43"; ctx.lineWidth=5; ctx.strokeRect(fx,fy,fw,fh);
+  // 8 draggable crop handles: corners + sides — drag to cut sides
+  ctx.fillStyle="#fff"; ctx.strokeStyle="#0b7a43"; ctx.lineWidth=3;
+  handlePoints(fx,fy,fw,fh).forEach(([hx,hy])=>{ ctx.fillRect(hx-13,hy-13,26,26); ctx.strokeRect(hx-13,hy-13,26,26); });
+}
+function handlePoints(fx,fy,fw,fh){
+  return [[fx,fy],[fx+fw/2,fy],[fx+fw,fy],[fx+fw,fy+fh/2],[fx+fw,fy+fh],[fx+fw/2,fy+fh],[fx,fy+fh],[fx,fy+fh/2]];
 }
 let drag=null;
-$("editor").addEventListener("pointerdown",e=>{ drag={x:e.clientX,y:e.clientY,cx:edit.cx,cy:edit.cy}; e.target.setPointerCapture(e.pointerId); });
+function editorPos(e){
+  const cv=$("editor"), box=cv.getBoundingClientRect();
+  return {x:(e.clientX-box.left)/box.width*cv.width, y:(e.clientY-box.top)/box.height*cv.height, box};
+}
+$("editor").addEventListener("pointerdown",e=>{
+  if(!previewImg) return;
+  const cv=$("editor"), pos=editorPos(e), c=ensureCrop();
+  const fx=c.x*cv.width, fy=c.y*cv.height, fw=c.w*cv.width, fh=c.h*cv.height;
+  const pts=handlePoints(fx,fy,fw,fh);
+  let hi=-1;
+  pts.forEach(([hx,hy],i)=>{ if(Math.abs(pos.x-hx)<34 && Math.abs(pos.y-hy)<34) hi=i; });
+  drag={mode:hi>=0?"handle":"move", hi, x:e.clientX, y:e.clientY, crop:{...c}};
+  e.target.setPointerCapture(e.pointerId);
+});
 $("editor").addEventListener("pointermove",e=>{
   if(!drag||!previewImg) return;
-  const r=cropRect(), box=$("editor").getBoundingClientRect();
-  edit.cx=drag.cx-(e.clientX-drag.x)/box.width*r.w/previewImg.naturalWidth;
-  edit.cy=drag.cy-(e.clientY-drag.y)/box.height*r.h/previewImg.naturalHeight;
-  edit.touched=true; drawEditor(); drawPreview();
+  const box=$("editor").getBoundingClientRect();
+  const dx=(e.clientX-drag.x)/box.width, dy=(e.clientY-drag.y)/box.height;
+  const o=drag.crop; let c={...o};
+  if(drag.mode==="move"){ c.x=o.x+dx; c.y=o.y+dy; }
+  else{
+    // drag handle: cut/extend that side/corner, opposite side stays fixed
+    const sw=previewImg.naturalWidth, sh=previewImg.naturalHeight, a=editorAspect();
+    const right=o.x+o.w, bottom=o.y+o.h;
+    let nx=o.x, ny=o.y, nw=o.w;
+    if([0,6,7].includes(drag.hi)){ nx=o.x+dx; nw=right-nx; }
+    if([2,3,4].includes(drag.hi)){ nw=o.w+dx; }
+    if([0,1,2].includes(drag.hi)){ // top handles: width from height change
+      const nh=o.h-dy; nw=nh*sh*a/sw; ny=bottom-(nw*sw/a)/sh;
+      if(drag.hi===1) nx=o.x+(o.w-nw)/2; if(drag.hi===2) nx=o.x; if(drag.hi===0) nx=right-nw;
+    }
+    if([4,5,6].includes(drag.hi)){
+      const nh=o.h+dy; nw=nh*sh*a/sw;
+      if(drag.hi===5) nx=o.x+(o.w-nw)/2; if(drag.hi===4) nx=o.x; if(drag.hi===6) nx=right-nw;
+    }
+    c={x:nx,y:ny,w:Math.max(0.08,nw),h:o.h};
+  }
+  edit.crop=c; edit.touched=true; ensureCrop();
+  $("edZoom").value=Math.round(edit.zoom*100); syncEditOutputs();
+  drawEditor(); drawPreview();
 });
 $("editor").addEventListener("pointerup",()=>drag=null);
 $("editor").addEventListener("wheel",e=>{ e.preventDefault();
-  edit.zoom=Math.min(3,Math.max(1,edit.zoom*(e.deltaY<0?1.08:0.93)));
-  $("edZoom").value=Math.round(edit.zoom*100); syncEditOutputs(); drawEditor(); drawPreview();
+  setCropZoom(edit.zoom*(e.deltaY<0?1.08:0.93));
 },{passive:false});
+function setCropZoom(z){
+  if(!previewImg) return;
+  const c=ensureCrop(), d=defaultCrop();
+  const nw=Math.min(d.w, Math.max(d.w/3, d.w/Math.min(3,Math.max(1,z))));
+  const cx=c.x+c.w/2, cy=c.y+c.h/2;
+  edit.crop={x:cx-nw/2,y:cy,cx:0,w:nw,h:c.h};
+  edit.crop.y=cy-((nw*previewImg.naturalWidth/editorAspect())/previewImg.naturalHeight)/2;
+  delete edit.crop.cx;
+  edit.touched=true; ensureCrop();
+  $("edZoom").value=Math.round(edit.zoom*100); syncEditOutputs(); drawEditor(); drawPreview();
+}
+$("edZoom").addEventListener("input",()=>setCropZoom(parseInt($("edZoom").value,10)/100));
 function syncEditOutputs(){
   $("edZoomOut").textContent=Math.round(edit.zoom*100)+"%";
   $("edBrightOut").textContent=edit.bright+"%";
   $("edContrastOut").textContent=edit.contrast+"%";
   $("edSatOut").textContent=edit.sat+"%";
 }
-[["edZoom","zoom",v=>v/100],["edBright","bright",v=>v],["edContrast","contrast",v=>v],["edSat","sat",v=>v]]
+[["edBright","bright",v=>v],["edContrast","contrast",v=>v],["edSat","sat",v=>v]]
 .forEach(([id,key,fn])=>$(id).addEventListener("input",()=>{ edit[key]=fn(parseInt($(id).value,10)); edit.touched=true; syncEditOutputs(); drawEditor(); drawPreview(); }));
 $("edSharpen").addEventListener("change",()=>{ edit.sharpen=$("edSharpen").checked; edit.touched=true; });
-$("resetEdit").onclick=()=>{ Object.assign(edit,{zoom:1,cx:.5,cy:.42,bright:100,contrast:100,sat:100,sharpen:true,touched:false});
+$("resetEdit").onclick=()=>{ Object.assign(edit,{zoom:1,crop:null,cx:.5,cy:.42,bright:100,contrast:100,sat:100,sharpen:true,touched:false});
   $("edZoom").value=100;$("edBright").value=100;$("edContrast").value=100;$("edSat").value=100;$("edSharpen").checked=true;
   syncEditOutputs(); drawEditor(); drawPreview(); };
 function sharpenCanvas(cv){
@@ -345,12 +417,11 @@ function drawPreview(){
     }
     const {cols, rows} = spec0.choose ? layoutCopies(spec, count) : {cols:spec0.cols, rows:spec0.rows};
     const tw = px(spec.w), th = px(spec.h), gap = (cols===1&&rows===1) ? 0 : px(3);
-    const gridH = rows*th + (rows-1)*gap;
     let placed = 0;
     for(let r=0; r<rows && placed<count; r++){
       const inRow = Math.min(cols, count-placed);
       const rowW = inRow*tw + (inRow-1)*gap;
-      const ox = (W-rowW)/2, oy = (H-gridH)/2 + r*(th+gap);
+      const ox = (W-rowW)/2, oy = px(5) + r*(th+gap); // top-aligned, horizontally centred
       for(let c=0; c<inRow; c++){
         placed++;
         const x = ox + c*(tw+gap);
@@ -378,7 +449,7 @@ $("file").onchange = () => {
   if(f && f.type.startsWith("image/")){
     previewURL = URL.createObjectURL(f);
     const img = new Image();
-    img.onload = () => { previewImg = img; edit.cx=.5; edit.cy=.42; drawEditor(); drawPreview(); $("editorWrap").scrollIntoView({behavior:"smooth",block:"start"}); };
+    img.onload = () => { previewImg = img; edit.crop=null; edit.cx=.5; edit.cy=.42; drawEditor(); drawPreview(); $("editorWrap").scrollIntoView({behavior:"smooth",block:"start"}); };
     img.src = previewURL;
   }
   drawPreview();
