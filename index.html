@@ -28,12 +28,18 @@
   <label>কী প্রিন্ট করবেন?</label>
   <select id="printType">
     <option value="document">📄 ডকুমেন্ট / সাধারণ প্রিন্ট</option>
-    <option value="passport">🪪 পাসপোর্ট সাইজ ছবি (এক কাগজে ৮ কপি)</option>
-    <option value="stamp">🎫 স্ট্যাম্প সাইজ ছবি (এক কাগজে ২০ কপি)</option>
+    <option value="passport">🪪 পাসপোর্ট সাইজ ছবি</option>
+    <option value="stamp">🎫 স্ট্যাম্প সাইজ ছবি</option>
     <option value="4r">🖼️ 4R ছবি (এক কাগজে ২ কপি)</option>
     <option value="a4photo">🌆 A4 পুরো পেজ ছবি</option>
   </select>
   <p class="note" id="typeNote">ছবি বেছে নিলে সাইজ নিজে নিজে ঠিক হয়ে এক কাগজে সাজিয়ে প্রিন্ট হবে — এডিট করতে হবে না।</p>
+
+  <div id="perSheetWrap" style="display:none">
+    <label for="copiesPerSheet">এক কাগজে কয় কপি ছবি?</label>
+    <input type="number" id="copiesPerSheet" inputmode="numeric" min="1" max="30" step="1" value="8">
+    <p class="note" id="perSheetNote">নিজের ইচ্ছামতো সংখ্যা বসান — যেমন ৪, ৬, ৮, ১০, ১২ বা ২০। ছবির সাইজ ঠিক রেখে এক A4 কাগজে সাজিয়ে প্রিন্ট হবে।</p>
+  </div>
 
   <label id="copiesLabel">কয় কপি?</label>
   <select id="copies"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
@@ -79,6 +85,14 @@ function readAsBase64(file){
 $("printType").onchange = () => {
   const t = $("printType").value;
   const photo = t !== "document";
+  const choosePerSheet = t === "passport" || t === "stamp";
+  $("perSheetWrap").style.display = choosePerSheet ? "block" : "none";
+  if(choosePerSheet){
+    const max = t === "passport" ? 30 : 80;
+    $("copiesPerSheet").max = max;
+    $("copiesPerSheet").value = t === "passport" ? 8 : 20;
+    $("perSheetNote").textContent = "নিজের ইচ্ছামতো সংখ্যা বসান — যেমন ৪, ৬, ৮, ১০, ১২ বা ২০। সর্বোচ্চ " + max + " কপি এক A4 কাগজে হবে, ছবির সাইজ ঠিক থাকবে।";
+  }
   $("copiesLabel").textContent = photo ? "কয় কাগজ (শিট)?" : "কয় কপি?";
   if(photo) $("color").value = "color";
 };
@@ -90,6 +104,12 @@ $("send").onclick = async () => {
   const okType = file.type==="application/pdf" || file.type.startsWith("image/");
   if(!okType){ msg("শুধু PDF বা ছবি প্রিন্ট করা যাবে।","err"); return; }
   if($("printType").value!=="document" && !file.type.startsWith("image/")){ msg("ছবির সাইজের জন্য ছবি ফাইল দিন (PDF নয়)।","err"); return; }
+  const perSheetType = $("printType").value==="passport" || $("printType").value==="stamp";
+  const copiesPerSheet = perSheetType ? parseInt($("copiesPerSheet").value,10) : 0;
+  const maxPerSheet = $("printType").value==="passport" ? 30 : 80;
+  if(perSheetType && (!Number.isInteger(copiesPerSheet) || copiesPerSheet<1 || copiesPerSheet>maxPerSheet)){
+    msg("এক কাগজে ১ থেকে " + maxPerSheet + " কপির মধ্যে সংখ্যা বসান।","err"); return;
+  }
   $("send").disabled = true;
   msg("পাঠানো হচ্ছে…","wait");
   try{
@@ -103,6 +123,7 @@ $("send").onclick = async () => {
       size: file.size,
       printType: $("printType").value,
       copies: parseInt($("copies").value,10),
+      copiesPerSheet,
       color: $("color").value,
       customerName: $("name").value.slice(0,40),
       dataBase64,
