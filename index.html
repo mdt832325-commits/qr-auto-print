@@ -36,6 +36,18 @@
   <label>ডকুমেন্ট (PDF বা ছবি)</label>
   <input type="file" id="file" accept=".pdf,image/*">
 
+  <div id="editorWrap">
+    <label style="margin-top:0">✂️ ছবি এডিট করুন (ক্রপ + রঙ)</label>
+    <canvas id="editor" width="680" height="874"></canvas>
+    <p class="note">ছবিটা আঙুল/মাউস দিয়ে টেনে ঠিক জায়গায় বসান, জুম বাড়িয়ে-কমিয়ে ফ্রেম ভরুন। ফ্রেমের ভেতরের অংশটাই প্রিন্ট হবে।</p>
+    <div class="edRow"><span>🔍 জুম</span><input type="range" id="edZoom" min="100" max="300" value="100"><output id="edZoomOut">100%</output></div>
+    <div class="edRow"><span>☀️ উজ্জ্বলতা</span><input type="range" id="edBright" min="50" max="150" value="100"><output id="edBrightOut">100%</output></div>
+    <div class="edRow"><span>◐ কনট্রাস্ট</span><input type="range" id="edContrast" min="50" max="150" value="100"><output id="edContrastOut">100%</output></div>
+    <div class="edRow"><span>🎨 রঙের ঘনত্ব</span><input type="range" id="edSat" min="0" max="200" value="100"><output id="edSatOut">100%</output></div>
+    <label class="check"><input type="checkbox" id="edSharpen" checked> ✨ শার্পনেস / রেজোলিউশন বাড়ান</label>
+    <button type="button" id="resetEdit">↩️ এডিট আগের মতো করুন</button>
+  </div>
+
   <label>কী প্রিন্ট করবেন?</label>
   <select id="printType">
     <option value="document">📄 ডকুমেন্ট / সাধারণ প্রিন্ট</option>
@@ -65,17 +77,6 @@
 
 
 
-  <div id="editorWrap">
-    <label style="margin-top:0">✂️ ছবি এডিট করুন (ক্রপ + রঙ)</label>
-    <canvas id="editor" width="680" height="874"></canvas>
-    <p class="note">ছবিটা আঙুল/মাউস দিয়ে টেনে ঠিক জায়গায় বসান, জুম বাড়িয়ে-কমিয়ে ফ্রেম ভরুন। ফ্রেমের ভেতরের অংশটাই প্রিন্ট হবে।</p>
-    <div class="edRow"><span>🔍 জুম</span><input type="range" id="edZoom" min="100" max="300" value="100"><output id="edZoomOut">100%</output></div>
-    <div class="edRow"><span>☀️ উজ্জ্বলতা</span><input type="range" id="edBright" min="50" max="150" value="100"><output id="edBrightOut">100%</output></div>
-    <div class="edRow"><span>◐ কনট্রাস্ট</span><input type="range" id="edContrast" min="50" max="150" value="100"><output id="edContrastOut">100%</output></div>
-    <div class="edRow"><span>🎨 রঙের ঘনত্ব</span><input type="range" id="edSat" min="0" max="200" value="100"><output id="edSatOut">100%</output></div>
-    <label class="check"><input type="checkbox" id="edSharpen" checked> ✨ শার্পনেস / রেজোলিউশন বাড়ান</label>
-    <button type="button" id="resetEdit">↩️ এডিট আগের মতো করুন</button>
-  </div>
 
   <label>👁️ প্রিভিউ — কাগজে এমনই বের হবে</label>
   <div id="previewBox">
@@ -377,7 +378,7 @@ $("file").onchange = () => {
   if(f && f.type.startsWith("image/")){
     previewURL = URL.createObjectURL(f);
     const img = new Image();
-    img.onload = () => { previewImg = img; edit.cx=.5; edit.cy=.42; drawEditor(); drawPreview(); };
+    img.onload = () => { previewImg = img; edit.cx=.5; edit.cy=.42; drawEditor(); drawPreview(); $("editorWrap").scrollIntoView({behavior:"smooth",block:"start"}); };
     img.src = previewURL;
   }
   drawPreview();
