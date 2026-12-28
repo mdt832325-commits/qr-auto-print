@@ -70,14 +70,28 @@
   <label>রঙিন নাকি সাদা-কালো?</label>
   <select id="color"><option value="bw">সাদা-কালো</option><option value="color">রঙিন</option></select>
 
-  <label>কোন কাগজে প্রিন্ট হবে?</label>
+  <label>কাগজের ধরন (Paper Type — Epson L3210)</label>
   <select id="paperType">
-    <option value="plain">📄 সাধারণ কাগজ (Plain)</option>
-    <option value="glossy">✨ ফটো গ্লোসি কাগজ (Glossy Photo)</option>
-    <option value="matte">🖼️ ফটো ম্যাট কাগজ (Matte Photo)</option>
-    <option value="a4photo">🌆 A4 ফটো পেপার</option>
+    <option value="plain">Plain Paper / Bright White Paper</option>
+    <option value="envelope">Envelope</option>
+    <option value="ultra-premium-glossy">Ultra Premium Photo Paper Glossy</option>
+    <option value="premium-glossy">Premium Photo Paper Glossy</option>
+    <option value="photo-glossy">Photo Paper Glossy</option>
+    <option value="premium-semi-gloss">Premium Photo Paper Semi-Gloss</option>
+    <option value="presentation-matte">Presentation Paper Matte</option>
+    <option value="premium-presentation-matte">Premium Presentation Paper Matte</option>
   </select>
-  <p class="note">ছবির জন্য ফটো গ্লোসি/ম্যাট কাগজে রঙ অনেক ভালো আসে। প্রিন্টারে সেই কাগজটাই দিয়ে রাখুন — অ্যাপ প্রিন্টারকে কাগজের ধরন জানিয়ে দেবে।</p>
+  <p class="note">প্রিন্টারে বেছে নেওয়া কাগজটাই দিয়ে রাখুন — অ্যাপ প্রিন্টারকে কাগজের ধরন জানিয়ে দেবে।</p>
+
+  <label>প্রিন্ট কোয়ালিটি (Quality)</label>
+  <select id="printQuality">
+    <option value="draft">Draft</option>
+    <option value="draft-vivid">Draft-Vivid</option>
+    <option value="standard" selected>Standard</option>
+    <option value="standard-vivid">Standard-Vivid</option>
+    <option value="high">High</option>
+  </select>
+  <p class="note">ছবির জন্য High ভালো, ডকুমেন্টের জন্য Standard যথেষ্ট।</p>
 
   <label>আপনার নাম (ঐচ্ছিক)</label>
   <input type="text" id="name" placeholder="নাম লিখুন" maxlength="40">
@@ -134,8 +148,8 @@ $("printType").onchange = () => {
     $("perSheetNote").textContent = "নিজের ইচ্ছামতো সংখ্যা বসান — যেমন ৪, ৬, ৮, ১০, ১২ বা ২০। সর্বোচ্চ " + max + " কপি এক A4 কাগজে হবে, ছবির সাইজ ঠিক থাকবে।";
   }
   $("copiesLabel").textContent = photo ? "কয় কাগজ (শিট)?" : "কয় কপি?";
-  if(photo){ $("color").value = "color"; if($("paperType").value==="plain") $("paperType").value = "glossy"; }
-  else $("paperType").value = "plain";
+  if(photo){ $("color").value = "color"; if($("paperType").value==="plain") $("paperType").value = "photo-glossy"; $("printQuality").value = "high"; }
+  else { $("paperType").value = "plain"; $("printQuality").value = "standard"; }
   drawPreview();
 };
 
@@ -235,8 +249,8 @@ function drawPreview(){
     note = `${spec0.label} ${(spec.w).toFixed(1)}×${(spec.h).toFixed(1)}mm × ${count} কপি এক A4 কাগজে`
       + ` — স্কেল ${Math.round(scale*100)}%, ${bw ? "সাদা-কালো" : "রঙিন"}, ${$("copies").value} শিট। নিচের দাগটা প্রিন্টে 100mm হবে।`;
   }
-  const paperLabels={plain:"সাধারণ কাগজ",glossy:"ফটো গ্লোসি কাগজ",matte:"ফটো ম্যাট কাগজ",a4photo:"A4 ফটো পেপার"};
-  $("previewNote").textContent = note + " কাগজ: " + (paperLabels[$("paperType").value]||"সাধারণ কাগজ") + "।";
+  const paperSel=$("paperType"), qualitySel=$("printQuality");
+  $("previewNote").textContent = note + " কাগজ: " + paperSel.options[paperSel.selectedIndex].text + ", কোয়ালিটি: " + qualitySel.options[qualitySel.selectedIndex].text + "।";
 }
 $("file").onchange = () => {
   const f = $("file").files[0];
@@ -250,7 +264,7 @@ $("file").onchange = () => {
   }
   drawPreview();
 };
-["copiesPerSheet","color","copies","paperType"].forEach(id => { $(id).addEventListener("input", drawPreview); $(id).addEventListener("change", drawPreview); });
+["copiesPerSheet","color","copies","paperType","printQuality"].forEach(id => { $(id).addEventListener("input", drawPreview); $(id).addEventListener("change", drawPreview); });
 scaleEl.addEventListener("input", drawPreview);
 $("scaleDown").addEventListener("click", drawPreview);
 $("scaleUp").addEventListener("click", drawPreview);
@@ -290,6 +304,7 @@ $("send").onclick = async () => {
       scalePercent: photoTypeScale(),
       color: $("color").value,
       paperType: $("paperType").value,
+      printQuality: $("printQuality").value,
       customerName: $("name").value.slice(0,40),
       dataBase64,
       status: "pending",
