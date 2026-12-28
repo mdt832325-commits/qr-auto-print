@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QR প্রিন্ট — ডকুমেন্ট পাঠান</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#f4f6f8;margin:0;padding:16px;color:#17202a}
+  .card{max-width:480px;margin:24px auto;background:#fff;border-radius:16px;padding:24px;box-shadow:0 4px 24px rgba(0,0,0,.08)}
+  h1{font-size:24px;margin:0 0 6px} p.sub{color:#5b6b7a;margin:0 0 20px}
+  label{display:block;font-weight:600;margin:16px 0 6px}
+  input,select{width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd5e1;border-radius:10px;font-size:16px;background:#fff}
+  button{width:100%;margin-top:22px;padding:15px;border:0;border-radius:12px;background:#0b7a43;color:#fff;font-size:18px;font-weight:700;cursor:pointer}
+  button:disabled{background:#9db8a9}
+  #msg{margin-top:16px;padding:12px;border-radius:10px;display:none;font-size:15px;line-height:1.5}
+  .ok{background:#e6f6ec;color:#075e32}.err{background:#fdecec;color:#8c1d1d}.wait{background:#fff4d6;color:#7a5b00}
+  .note{font-size:13px;color:#7a8794;margin-top:14px;line-height:1.5}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>🖨️ ডকুমেন্ট প্রিন্ট করুন</h1>
+  <p class="sub">ফাইল বেছে নিন, প্রিন্ট বোতাম চাপুন — দোকানের প্রিন্টারে নিজে নিজে প্রিন্ট হয়ে যাবে।</p>
+
+  <label>ডকুমেন্ট (PDF বা ছবি)</label>
+  <input type="file" id="file" accept=".pdf,image/*">
+
+  <label>কয় কপি?</label>
+  <select id="copies"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
+
+  <label>রঙিন নাকি সাদা-কালো?</label>
+  <select id="color"><option value="bw">সাদা-কালো</option><option value="color">রঙিন</option></select>
+
+  <label>আপনার নাম (ঐচ্ছিক)</label>
+  <input type="text" id="name" placeholder="নাম লিখুন" maxlength="40">
+
+  <button id="send">প্রিন্ট করুন</button>
+  <div id="msg"></div>
+  <p class="note">সর্বোচ্চ ফাইল ৮ MB। প্রিন্টার চালু থাকলে সাধারণত ১ মিনিটের মধ্যে প্রিন্ট শুরু হয়।</p>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+// Public Firebase web config (not a secret). Security comes from Database Rules.
+const firebaseConfig = {
+  apiKey: "AIzaSyA6rwQizIihOclHHGTksjvc66aC7Xq8pIU",
+  authDomain: "madrasa-app-ba9cb.firebaseapp.com",
+  databaseURL: "https://madrasa-app-ba9cb-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "madrasa-app-ba9cb",
+  storageBucket: "madrasa-app-ba9cb.firebasestorage.app"
+};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getDatabase(app);
+const $ = id => document.getElementById(id);
+const msg = (text, cls) => { const m=$("msg"); m.textContent=text; m.className=cls; m.style.display="block"; };
+
+function readAsBase64(file){
+  return new Promise((res,rej)=>{
+    const r=new FileReader();
+    r.onload=()=>res(String(r.result).split(",")[1]);
+    r.onerror=rej; r.readAsDataURL(file);
+  });
+}
+
+$("send").onclick = async () => {
+  const file = $("file").files[0];
+  if(!file){ msg("আগে একটি ফাইল বেছে নিন।","err"); return; }
+  if(file.size > 8*1024*1024){ msg("ফাইলটি ৮ MB-এর বেশি। ছোট ফাইল দিন।","err"); return; }
+  const okType = file.type==="application/pdf" || file.type.startsWith("image/");
+  if(!okType){ msg("শুধু PDF বা ছবি প্রিন্ট করা যাবে।","err"); return; }
+  $("send").disabled = true;
+  msg("পাঠানো হচ্ছে…","wait");
+  try{
+    const cred = await signInAnonymously(auth);
+    const dataBase64 = await readAsBase64(file);
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2,10);
+    await set(ref(db, "printQueue/"+id), {
+      ownerUid: cred.user.uid,
+      fileName: file.name.slice(0,120),
+      mimeType: file.type,
+      size: file.size,
+      copies: parseInt($("copies").value,10),
+      color: $("color").value,
+      customerName: $("name").value.slice(0,40),
+      dataBase64,
+      status: "pending",
+      createdAt: Date.now()
+    });
+    msg("✅ পাঠানো হয়েছে। প্রিন্ট শুরু হওয়ার অপেক্ষা করুন…","ok");
+    onValue(ref(db, "printQueue/"+id+"/status"), snap => {
+      const s = snap.val();
+      if(s==="printing") msg("🖨️ প্রিন্ট হচ্ছে…","wait");
+      if(s==="done") msg("✅ প্রিন্ট হয়ে গেছে! দোকান থেকে নিয়ে নিন।","ok");
+      if(s==="error") msg("⚠️ প্রিন্টে সমস্যা হয়েছে। দোকানে বলুন।","err");
+    });
+  }catch(e){
+    console.error(e);
+    msg("পাঠানো যায়নি। ইন্টারনেট দেখুন, আবার চেষ্টা করুন। দোকানে বলুন সেটআপ ঠিক আছে কিনা।","err");
+  }finally{
+    $("send").disabled = false;
+  }
+};
+</script>
+</body>
+</html>
