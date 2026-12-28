@@ -15,6 +15,11 @@
   #msg{margin-top:16px;padding:12px;border-radius:10px;display:none;font-size:15px;line-height:1.5}
   .ok{background:#e6f6ec;color:#075e32}.err{background:#fdecec;color:#8c1d1d}.wait{background:#fff4d6;color:#7a5b00}
   .note{font-size:13px;color:#7a8794;margin-top:14px;line-height:1.5}
+  input[type=range]{padding:0;height:36px;accent-color:#0b7a43}
+  .scaleRow{display:flex;align-items:center;gap:10px}.scaleRow output{font-weight:800;font-size:18px;min-width:58px;text-align:center}
+  .scaleRow button{width:auto;margin:0;padding:8px 14px;font-size:20px;background:#e8f3ec;color:#075e32}
+  #previewBox{background:#e2e8f0;border-radius:12px;padding:12px;text-align:center}
+  #preview{width:100%;max-width:340px;height:auto;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.18);border-radius:2px}
 </style>
 </head>
 <body>
@@ -39,6 +44,24 @@
     <label for="copiesPerSheet">এক কাগজে কয় কপি ছবি?</label>
     <input type="number" id="copiesPerSheet" inputmode="numeric" min="1" max="30" step="1" value="8">
     <p class="note" id="perSheetNote">নিজের ইচ্ছামতো সংখ্যা বসান — যেমন ৪, ৬, ৮, ১০, ১২ বা ২০। ছবির সাইজ ঠিক রেখে এক A4 কাগজে সাজিয়ে প্রিন্ট হবে।</p>
+  </div>
+
+  <div id="scaleWrap" style="display:none">
+    <label for="scalePercent">📐 সাইজ স্কেল (ছোট/বড় করুন)</label>
+    <div class="scaleRow">
+      <button type="button" id="scaleDown">−</button>
+      <input type="range" id="scalePercent" min="80" max="120" step="1" value="100">
+      <button type="button" id="scaleUp">+</button>
+      <output id="scaleOut">100%</output>
+    </div>
+    <p class="note">100% = আসল সাইজ (পাসপোর্ট 35×45mm)। প্রিন্ট ছোট বের হলে বাড়ান (যেমন 105%), বড় বের হলে কমান। কাগজের নিচে 100mm দাগ থাকবে — স্কেল দিয়ে মেপে ঠিক করুন।</p>
+  </div>
+
+
+  <label>👁️ প্রিভিউ — কাগজে এমনই বের হবে</label>
+  <div id="previewBox">
+    <canvas id="preview" width="620" height="877"></canvas>
+    <p class="note" id="previewNote">ছবি বেছে নিলে এখানে A4 কাগজের লেআউট দেখা যাবে।</p>
   </div>
 
   <label id="copiesLabel">কয় কপি?</label>
@@ -82,11 +105,19 @@ function readAsBase64(file){
   });
 }
 
+const scaleEl = $("scalePercent");
+function showScale(){ $("scaleOut").textContent = scaleEl.value + "%"; try{ localStorage.setItem("qrScale", scaleEl.value); }catch(e){} }
+try{ const saved = parseInt(localStorage.getItem("qrScale"),10); if(saved>=80 && saved<=120) scaleEl.value = saved; }catch(e){}
+scaleEl.oninput = showScale; showScale();
+$("scaleDown").onclick = () => { scaleEl.value = Math.max(80, parseInt(scaleEl.value,10)-1); showScale(); };
+$("scaleUp").onclick = () => { scaleEl.value = Math.min(120, parseInt(scaleEl.value,10)+1); showScale(); };
+
 $("printType").onchange = () => {
   const t = $("printType").value;
   const photo = t !== "document";
   const choosePerSheet = t === "passport" || t === "stamp";
   $("perSheetWrap").style.display = choosePerSheet ? "block" : "none";
+  $("scaleWrap").style.display = photo ? "block" : "none";
   if(choosePerSheet){
     const max = t === "passport" ? 30 : 80;
     $("copiesPerSheet").max = max;
@@ -95,8 +126,129 @@ $("printType").onchange = () => {
   }
   $("copiesLabel").textContent = photo ? "কয় কাগজ (শিট)?" : "কয় কপি?";
   if(photo) $("color").value = "color";
+  drawPreview();
 };
 
+
+// ---- Live A4 preview: mirrors agent sheet layout exactly ----
+const SPECS = {
+  passport:{w:35,h:45,cols:4,rows:2,choose:true,label:"পাসপোর্ট"},
+  stamp:{w:20,h:25,cols:5,rows:4,choose:true,label:"স্ট্যাম্প"},
+  "4r":{w:102,h:152,cols:2,rows:1,landscape:true,label:"4R"},
+  a4photo:{w:190,h:277,cols:1,rows:1,label:"A4 ছবি"}
+};
+let previewImg = null, previewURL = null;
+function layoutCopies(spec, count){
+  const maxCols = Math.floor((200+3)/(spec.w+3));
+  const maxRows = Math.floor((287+3)/(spec.h+3));
+  let cols = Math.min(spec.cols, count);
+  while(cols < maxCols && Math.ceil(count/cols) > maxRows) cols++;
+  return {cols, rows: Math.ceil(count/cols)};
+}
+function drawPreview(){
+  const cv = $("preview"), ctx = cv.getContext("2d");
+  const type = $("printType").value;
+  const bw = $("color").value === "bw";
+  const scale = photoTypeScale()/100;
+  const spec0 = SPECS[type];
+  const landscape = !!(spec0 && spec0.landscape);
+  const W = landscape ? 877 : 620, H = landscape ? 620 : 877;
+  if(cv.width !== W){ cv.width = W; cv.height = H; }
+  const mm = v => v/210*620; // px per mm (portrait width basis; landscape sheet 297mm wide)
+  const px = landscape ? (v => v/297*877) : mm;
+  ctx.filter = "none";
+  ctx.fillStyle = "#fff"; ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 2; ctx.strokeRect(1,1,W-2,H-2);
+  const file = $("file").files[0];
+  const drawImgCropped = (x,y,w,h) => {
+    if(!previewImg){
+      ctx.fillStyle = bw ? "#cbd5e1" : "#bfdbfe"; ctx.fillRect(x,y,w,h);
+      ctx.fillStyle = "#475569"; ctx.font = `bold ${Math.max(11,Math.min(22,w/4))}px system-ui`;
+      ctx.textAlign = "center"; ctx.fillText("ছবি", x+w/2, y+h/2);
+      return;
+    }
+    const sw = previewImg.naturalWidth, sh = previewImg.naturalHeight;
+    const target = w/h, cur = sw/sh;
+    let sx=0, sy=0, cw=sw, ch=sh;
+    if(cur > target){ cw = sh*target; sx = (sw-cw)/2; }
+    else { ch = sw/target; sy = (sh-ch)*0.25; }
+    ctx.save();
+    ctx.filter = bw ? "grayscale(1)" : "none";
+    ctx.drawImage(previewImg, sx, sy, cw, ch, x, y, w, h);
+    ctx.restore();
+  };
+  let note = "";
+  if(!spec0){ // document
+    if(previewImg){
+      const m = px(10), aw = W-2*m, ah = H-2*m;
+      const r = Math.min(aw/previewImg.naturalWidth, ah/previewImg.naturalHeight);
+      const w = previewImg.naturalWidth*r, h = previewImg.naturalHeight*r;
+      ctx.save(); ctx.filter = bw ? "grayscale(1)" : "none";
+      ctx.drawImage(previewImg, (W-w)/2, (H-h)/2, w, h); ctx.restore();
+      note = "ডকুমেন্ট — A4 কাগজে " + (bw ? "সাদা-কালো" : "রঙিন") + ", " + $("copies").value + " কপি।";
+    } else {
+      ctx.fillStyle = "#64748b"; ctx.font = "bold 26px system-ui"; ctx.textAlign = "center";
+      ctx.fillText(file ? "📄 PDF ডকুমেন্ট" : "ফাইল বেছে নিন", W/2, H/2);
+      note = file ? "PDF — A4 কাগজে " + (bw ? "সাদা-কালো" : "রঙিন") + ", " + $("copies").value + " কপি প্রিন্ট হবে।"
+                  : "ছবি/PDF বেছে নিলে এখানে A4 কাগজের লেআউট দেখা যাবে।";
+    }
+  } else {
+    const spec = {...spec0, w: spec0.w*scale, h: spec0.h*scale};
+    let count = spec0.cols*spec0.rows;
+    if(spec0.choose){
+      count = parseInt($("copiesPerSheet").value,10) || count;
+      const max = Math.floor((200+3)/(spec.w+3)) * Math.floor((287+3)/(spec.h+3));
+      count = Math.max(1, Math.min(count, max));
+    }
+    const {cols, rows} = spec0.choose ? layoutCopies(spec, count) : {cols:spec0.cols, rows:spec0.rows};
+    const tw = px(spec.w), th = px(spec.h), gap = (cols===1&&rows===1) ? 0 : px(3);
+    const gridH = rows*th + (rows-1)*gap;
+    let placed = 0;
+    for(let r=0; r<rows && placed<count; r++){
+      const inRow = Math.min(cols, count-placed);
+      const rowW = inRow*tw + (inRow-1)*gap;
+      const ox = (W-rowW)/2, oy = (H-gridH)/2 + r*(th+gap);
+      for(let c=0; c<inRow; c++){
+        placed++;
+        const x = ox + c*(tw+gap);
+        drawImgCropped(x, oy, tw, th);
+        ctx.strokeStyle = "#b4b4b4"; ctx.lineWidth = 1; ctx.strokeRect(x+.5, oy+.5, tw-1, th-1);
+      }
+    }
+    // 100mm calibration line, same as printed sheet
+    const cy = H - px(4), cx0 = (W - px(100))/2;
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx0, cy); ctx.lineTo(cx0+px(100), cy); ctx.stroke();
+    [cx0, cx0+px(50), cx0+px(100)].forEach(tx=>{
+      ctx.beginPath(); ctx.moveTo(tx, cy-px(2)); ctx.lineTo(tx, cy+px(1)); ctx.stroke();
+    });
+    note = `${spec0.label} ${(spec.w).toFixed(1)}×${(spec.h).toFixed(1)}mm × ${count} কপি এক A4 কাগজে`
+      + ` — স্কেল ${Math.round(scale*100)}%, ${bw ? "সাদা-কালো" : "রঙিন"}, ${$("copies").value} শিট। নিচের দাগটা প্রিন্টে 100mm হবে।`;
+  }
+  $("previewNote").textContent = note;
+}
+$("file").onchange = () => {
+  const f = $("file").files[0];
+  previewImg = null;
+  if(previewURL){ URL.revokeObjectURL(previewURL); previewURL = null; }
+  if(f && f.type.startsWith("image/")){
+    previewURL = URL.createObjectURL(f);
+    const img = new Image();
+    img.onload = () => { previewImg = img; drawPreview(); };
+    img.src = previewURL;
+  }
+  drawPreview();
+};
+["copiesPerSheet","color","copies"].forEach(id => { $(id).addEventListener("input", drawPreview); $(id).addEventListener("change", drawPreview); });
+scaleEl.addEventListener("input", drawPreview);
+$("scaleDown").addEventListener("click", drawPreview);
+$("scaleUp").addEventListener("click", drawPreview);
+
+function photoTypeScale(){
+  return $("printType").value === "document" ? 100 : Math.min(120, Math.max(80, parseInt(scaleEl.value,10) || 100));
+}
+
+drawPreview();
 $("send").onclick = async () => {
   const file = $("file").files[0];
   if(!file){ msg("আগে একটি ফাইল বেছে নিন।","err"); return; }
@@ -124,6 +276,7 @@ $("send").onclick = async () => {
       printType: $("printType").value,
       copies: parseInt($("copies").value,10),
       copiesPerSheet,
+      scalePercent: photoTypeScale(),
       color: $("color").value,
       customerName: $("name").value.slice(0,40),
       dataBase64,
